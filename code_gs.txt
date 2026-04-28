@@ -1,0 +1,1428 @@
+/**
+ * @NotOnlyCurrentDoc
+ */
+const SPREADSHEET_ID = SpreadsheetApp.getActiveSpreadsheet().getId();
+const ss = SpreadsheetApp.getActiveSpreadsheet();
+const TEMPLATE_DOC_ID = '1V3OR1lJjUcuuK3oF7yO9HlL-56JyIbO9hhrSiORNpQY'; 
+const TEMPLATE_PEMBAYARAN_ID = '1HgkYb7klbXvfR9QQM0L7_1vrmJCW3F_ccAsNSPMf5iI'; 
+const DRIVE_FOLDER_ID = '1MCAfYzYcEOem3FJR_J8BXykKu7f3MSBa';
+
+function onOpen() {
+  const ui = SpreadsheetApp.getUi();
+  ui.createMenu('⚙️ Sistem Pengadaan')
+    .addItem('🔑 Panduan Otorisasi Cetak', 'tampilkanPanduan')
+    .addToUi();
+}
+
+function tampilkanPanduan() {
+  SpreadsheetApp.getUi().alert("Otorisasi sudah aktif! Anda dapat mencetak dari Website.");
+}
+
+function mulaiOtorisasi() {
+  try {
+    DriveApp.getRootFolder();
+    const templateFile = DriveApp.getFileById(TEMPLATE_DOC_ID);
+    const dummyCopy = templateFile.makeCopy("Dummy_Copy");
+    dummyCopy.setTrashed(true);
+    DocumentApp.openById(TEMPLATE_DOC_ID);
+    SpreadsheetApp.getUi().alert("✅ OTORISASI BERHASIL!");
+  } catch(e) {}
+}
+
+function doGet() {
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('Sistem Pengadaan TJP')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function verifyLogin(username, password) {
+  try {
+    const sheet = ss.getSheetByName('USERS');
+    if (!sheet) return { success: true, user: "Admin_PBJ" }; 
+    const data = sheet.getDataRange().getValues();
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][2] == username && data[i][3] == password) return { success: true, user: data[i][1] };
+    }
+    return { success: false, message: "Username atau Password salah." };
+  } catch(e) { return { success: false, message: e.toString() }; }
+}
+
+function getDropdownData() {
+  const data = { kegiatan: [], rup: [], pejabat: [], penyedia: [], satuan: [] };
+  try {
+    const sKegiatan = ss.getSheetByName('DATA_KEGIATAN').getDataRange().getValues();
+    for (let i = 1; i < sKegiatan.length; i++) {
+      if(sKegiatan[i][1]) data.kegiatan.push({
+        KODE_REK_KEGIATAN: sKegiatan[i][1], KEGIATAN: sKegiatan[i][2],
+        KODE_REK_SUB_KEGIATAN: sKegiatan[i][3], SUB_KEGIATAN: sKegiatan[i][4], PAGU_ANGGARAN: sKegiatan[i][5],
+        REK_BELANJA: sKegiatan[i][6] || '', NAMA_BELANJA: sKegiatan[i][7] || ''
+      });
+    }
+
+    const sRUP = ss.getSheetByName('DATA_RUP').getDataRange().getValues();
+    for (let i = 1; i < sRUP.length; i++) {
+      if(sRUP[i][1]) data.rup.push({
+        KODE_RUP: sRUP[i][1], NAMA_PAKET: sRUP[i][2], MAK: sRUP[i][3], NILAI_PAKET: sRUP[i][4], METODE_PENGADAAN: sRUP[i][5]
+      });
+    }
+
+    const sPejabat = ss.getSheetByName('DATA_PEJABAT').getDataRange().getValues();
+    for (let i = 1; i < sPejabat.length; i++) {
+      if(sPejabat[i][4]) data.pejabat.push({
+        NAMA_PEJABAT: sPejabat[i][1], JABATAN: sPejabat[i][2], PANGKAT_GOLONGAN: sPejabat[i][3], NIP: sPejabat[i][4]
+      });
+    }
+
+    const sPenyedia = ss.getSheetByName('DATA_PENYEDIA');
+    if(sPenyedia) {
+      const dataPyd = sPenyedia.getDataRange().getValues();
+      for (let i = 1; i < dataPyd.length; i++) {
+        if(dataPyd[i][0]) data.penyedia.push({
+          ID_REGISTER: dataPyd[i][0], NAMA_PENYEDIA: dataPyd[i][1], ALAMAT_PENYEDIA: dataPyd[i][2],
+          DIREKTUR: dataPyd[i][3], NAMA_BANK_PENYEDIA: dataPyd[i][4], NO_REKENING_PENYEDIA: dataPyd[i][5], NPWP_PENYEDIA: dataPyd[i][6],
+          JABATAN: dataPyd[i][7] || 'Direktur', REK_ATAS_NAMA: dataPyd[i][8] || ''
+        });
+      }
+    }
+    
+    const sSatuan = ss.getSheetByName('SATUAN');
+    if(sSatuan) {
+        const dataSatuan = sSatuan.getDataRange().getValues();
+        for(let i=1; i<dataSatuan.length; i++) {
+            if(dataSatuan[i][1]) data.satuan.push({ ID: dataSatuan[i][0], NAMA_SATUAN: dataSatuan[i][1] });
+        }
+    }
+  } catch(e) {}
+  return data;
+}
+
+function getPengadaanData() {
+  const data = [];
+  try {
+    const sheet = ss.getSheetByName('DATA_UMUM');
+    const sBarang = ss.getSheetByName('DATA_BARANG');
+    const rows = sheet.getDataRange().getDisplayValues();
+    const dataBarang = sBarang.getDataRange().getValues();
+    
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i][1]) {
+        let idPengadaan = rows[i][0];
+        let totalBelanja = 0;
+        
+        for(let j = 1; j < dataBarang.length; j++){
+          if(dataBarang[j][0] == idPengadaan) totalBelanja += parseFloat(dataBarang[j][6]) || 0;
+        }
+        
+        let statusPajak = rows[i][34];
+        let statusUMKK = rows[i][47] || 'Bukan UMKK';
+        let jenisPengadaan = rows[i][33];
+        
+        let tarifPPh = 0;
+        if(statusUMKK === "UMKK") tarifPPh = 0.005;
+        else tarifPPh = (jenisPengadaan === "Barang" || rows[i][33] === "Barang") ? 0.015 : 0.02;
+
+        let grandTotalRaw = 0;
+        let grandTotalStr = "";
+        
+        if (statusPajak === "Belum Termasuk Pajak") {
+          let ppn = totalBelanja * 0.11;
+          let pph = totalBelanja * tarifPPh;
+          grandTotalRaw = totalBelanja + ppn + pph;
+          grandTotalStr = "Rp " + grandTotalRaw.toLocaleString('id-ID', {maximumFractionDigits:0});
+        } else {
+          grandTotalRaw = totalBelanja;
+          grandTotalStr = "Rp " + totalBelanja.toLocaleString('id-ID', {maximumFractionDigits:0});
+        }
+
+        let paguRaw = rows[i][11] || '0';
+        let paguNum = parseFloat(paguRaw.toString().replace(/[^0-9]/g, '')) || 0;
+
+        data.push({
+          ID_Pengadaan: idPengadaan, 
+          Nomor_Surat: rows[i][1], 
+          Nama_Paket_Belanja: rows[i][8],
+          Nilai_Belanja: grandTotalStr, 
+          Nilai_Belanja_Raw: grandTotalRaw,
+          METODE_PENGADAAN: rows[i][32] || '-', 
+          Waktu_Pengadaan: rows[i][18] || '-',
+          Status_Pengadaan: rows[i][37] || 'Draft',
+          Tempat_Tanggal_Penetapan: rows[i][2] || '',
+          PaguNum: paguNum,
+          NAMA_PENYEDIA: rows[i][38] || '-'
+        });
+      }
+    }
+  } catch(e) {}
+  return data;
+}
+
+function getFullDetail(nomorSurat) {
+  try {
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    const dataUmum = sUmum.getDataRange().getDisplayValues();
+    const headersUmum = dataUmum[0];
+    let detailUmum = {};
+    let idPengadaan = "";
+    
+    for(let i=1; i<dataUmum.length; i++){
+      if(dataUmum[i][1] == nomorSurat || dataUmum[i][0] == nomorSurat) {
+        idPengadaan = dataUmum[i][0];
+        headersUmum.forEach((h, index) => detailUmum[h] = dataUmum[i][index]);
+        detailUmum.Status_Pengadaan = dataUmum[i][37] || 'Draft';
+        detailUmum._RAW_ID = idPengadaan;
+        detailUmum._RAW_NAMA_PAKET = detailUmum['Nama_Paket_Belanja'] || dataUmum[i][8];
+        detailUmum._RAW_PENYEDIA = detailUmum['NAMA_PENYEDIA'] || dataUmum[i][39];
+        
+        detailUmum.NAMA_BELANJA = dataUmum[i][45] || '-';
+        detailUmum.REK_BELANJA = dataUmum[i][46] || '-';
+        detailUmum.STATUS_UMKK = dataUmum[i][47] || 'Bukan UMKK';
+        break;
+      }
+    }
+
+    if(!idPengadaan) return null;
+
+    const sBarang = ss.getSheetByName('DATA_BARANG');
+    const dataBarang = sBarang.getDataRange().getDisplayValues();
+    const items = [];
+    let totalNilai = 0;
+    
+    for(let i=1; i<dataBarang.length; i++){
+      if(dataBarang[i][0] == idPengadaan) {
+        items.push({
+          Nama: dataBarang[i][1], Merk: dataBarang[i][2], Qty: dataBarang[i][3],
+          Satuan: dataBarang[i][4], Harga: dataBarang[i][5], Total: dataBarang[i][6], 
+          Spek: dataBarang[i][7], Ket: dataBarang[i][8], Link_Gambar: dataBarang[i][10] || dataBarang[i][9]
+        });
+        totalNilai += parseFloat(dataBarang[i][6].replace(/[^0-9,-]+/g,"")) || 0;
+      }
+    }
+    
+    let isPKP = detailUmum.STATUS_PKP !== "Non PKP";
+    let isUMKK = detailUmum.STATUS_UMKK === "UMKK";
+    let tarifPPh = 0;
+    
+    if(isUMKK) {
+        tarifPPh = 0.005;
+    } else {
+        tarifPPh = (detailUmum.JENIS_PENGADAAN === "Barang" || detailUmum['JENIS _PENGADAAN'] === "Barang") ? 0.015 : 0.02;
+    }
+
+    let grandTotal = totalNilai;
+    if (isPKP && detailUmum.STATUS_PAJAK === "Belum Termasuk Pajak") {
+        grandTotal = totalNilai + (totalNilai * 0.11) + (totalNilai * tarifPPh);
+    }
+    detailUmum.Grand_Total_Belanja = "Rp " + grandTotal.toLocaleString('id-ID', {maximumFractionDigits:0});
+
+    return { info: detailUmum, barang: items };
+  } catch(e) { return null; }
+}
+
+function simpanMasterData(sheetName, dataObj) {
+  try {
+    const sheet = ss.getSheetByName(sheetName);
+    const lastRow = sheet.getLastRow();
+    if (sheetName === 'DATA_KEGIATAN') {
+        sheet.appendRow([lastRow, dataObj.KODE_REK_KEGIATAN, dataObj.KEGIATAN, dataObj.KODE_REK_SUB_KEGIATAN, dataObj.SUB_KEGIATAN, dataObj.PAGU_ANGGARAN, dataObj.REK_BELANJA, dataObj.NAMA_BELANJA]);
+    }
+    else if (sheetName === 'DATA_RUP') sheet.appendRow([lastRow, dataObj.KODE_RUP, dataObj.NAMA_PAKET, dataObj.MAK, dataObj.NILAI_PAKET, dataObj.METODE_PENGADAAN]);
+    else if (sheetName === 'DATA_PEJABAT') sheet.appendRow([lastRow, dataObj.NAMA_PEJABAT, dataObj.JABATAN, dataObj.PANGKAT_GOLONGAN, dataObj.NIP]);
+    else if (sheetName === 'DATA_PENYEDIA') sheet.appendRow([dataObj.ID_REGISTER, dataObj.NAMA_PENYEDIA, dataObj.ALAMAT_PENYEDIA, dataObj.DIREKTUR, dataObj.NAMA_BANK_PENYEDIA, dataObj.NO_REKENING_PENYEDIA, dataObj.NPWP_PENYEDIA, dataObj.JABATAN || 'Direktur', dataObj.REK_ATAS_NAMA]);
+    else if (sheetName === 'SATUAN') sheet.appendRow([dataObj.ID, dataObj.NAMA_SATUAN]);
+  } catch(e) { console.error(e); }
+}
+
+function generateSuratNumber() {
+  const sUmum = ss.getSheetByName('DATA_UMUM');
+  let urut = 1;
+  if (sUmum) {
+    let lastRow = sUmum.getLastRow();
+    if (lastRow > 0) {
+       urut = lastRow; 
+    }
+  }
+  let noStr = urut.toString().padStart(3, '0');
+  
+  const tgl = new Date();
+  const bulan = ["I","II","III","IV","V","VI","VII","VIII","IX","X","XI","XII"][tgl.getMonth()];
+  const tahun = tgl.getFullYear();
+  
+  return `000.3.2/P.${noStr}/TJ-PURI/${bulan}/${tahun}`;
+}
+
+function uploadImageToDrive(base64Data, fileName) {
+  try {
+    const folder = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const blob = Utilities.newBlob(Utilities.base64Decode(base64Data), 'image/jpeg', fileName);
+    const file = folder.createFile(blob);
+    file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    return file.getUrl();
+  } catch(e) { return ""; }
+}
+
+function simpanDataPengadaan(formData) {
+  try {
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    const sBarang = ss.getSheetByName('DATA_BARANG');
+    const dataUmum = sUmum.getDataRange().getValues();
+    
+    let rowIndex = -1;
+    let idPengadaan = "";
+    let existingStatus = "Draft"; 
+    
+    for (let i = 1; i < dataUmum.length; i++) {
+      if (dataUmum[i][1] == formData.Nomor_Surat) {
+        rowIndex = i + 1;
+        idPengadaan = dataUmum[i][0];
+        existingStatus = dataUmum[i][37] || "Draft"; 
+        break;
+      }
+    }
+    
+    if (rowIndex === -1) {
+      rowIndex = sUmum.getLastRow() + 1;
+      idPengadaan = "TJP-" + Math.random().toString(36).substr(2, 5).toUpperCase();
+    }
+
+    const rowUmumData = [
+      idPengadaan, formData.Nomor_Surat, formData.Tempat_Tanggal_Penetapan, "1 (Satu) Berkas",
+      formData.Perihal, formData.Tujuan_Surat, formData.Nama_Kegiatan, formData.Nama_Sub_Kegiatan,
+      formData.Nama_Paket_Belanja, formData.Kode_RUP, formData.MAK, formData.Pagu_Anggaran,
+      formData.Sumber_Dana, formData.Tahun_Anggaran, "Puskesmas Tanjung Puri", formData.Masa_Pelaksanaan,
+      formData.Cara_Pembayaran, formData.Waktu_Penggunaan, formData.Waktu_Pengadaan, formData.Spesifikasi_Fungsi_Umum,
+      formData.Catatan_Spesifikasi_Fungsi_Umum, formData.Spesifikasi_Mutu_Kualitas, formData.Metode_Pengepakan,
+      formData.Info_Waktu_Kedatangan, formData.Tingkat_Pelayanan, formData.Pemeliharaan,
+      formData.Informasi_lainnya_terkait_waktu, formData.Informasi_Lainnya, formData.Catatan_Informasi_Lainnya,
+      formData.Nama_KPA_PPK, formData.Pangkat_Golongan_KPA_PPK, formData.NIP_KPA_PPK,
+      formData.Metode_Pengadaan, formData.Jenis_Pengadaan, formData.Status_Pajak, formData.Katalog,
+      formData.Catatan_Referensi_harga, existingStatus, 
+      formData.NAMA_PENYEDIA, formData.ALAMAT_PENYEDIA, formData.DIREKTUR, 
+      formData.NAMA_BANK_PENYEDIA, formData.NO_REKENING_PENYEDIA, formData.NPWP_PENYEDIA,
+      formData.Status_PKP, formData.Nama_Belanja, formData.Rek_Belanja,
+      formData.Status_UMKK
+      , formData.Kategori_Pajak || 'Standar'
+    ];
+
+    if (rowIndex > sUmum.getLastRow()) sUmum.appendRow(rowUmumData);
+    else sUmum.getRange(rowIndex, 1, 1, rowUmumData.length).setValues([rowUmumData]);
+
+    const dbBarang = sBarang.getDataRange().getValues();
+    for (let i = dbBarang.length - 1; i >= 1; i--) {
+      if (dbBarang[i][0] == idPengadaan) sBarang.deleteRow(i + 1);
+    }
+
+    if (formData.Barang && formData.Barang.length > 0) {
+      formData.Barang.forEach(b => {
+        sBarang.appendRow([ idPengadaan, b.Nama, b.Merk, b.Qty, b.Satuan, b.Harga, b.Total, b.Spek, b.Ket, b.Link_Gambar, b.Link_Gambar ]);
+      });
+    }
+    
+    SpreadsheetApp.flush(); 
+    return { success: true, message: "Data tersimpan." };
+  } catch(e) { return { success: false, message: e.toString() }; }
+}
+
+function updateStatusPengadaan(nomorSurat, statusBaru) {
+  try {
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    const dataUmum = sUmum.getDataRange().getValues();
+    for (let i = 1; i < dataUmum.length; i++) {
+      if (dataUmum[i][1] == nomorSurat) {
+        sUmum.getRange(i + 1, 38).setValue(statusBaru); 
+        SpreadsheetApp.flush();
+        return { success: true, message: "Status diperbarui." };
+      }
+    }
+    return { success: false, message: "Data tidak ditemukan." };
+  } catch(e) {
+    return { success: false, message: e.toString() };
+  }
+}
+
+function bulkUpdateStatusPengadaan(nomorSuratArray, statusBaru) {
+  try {
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    const dataUmum = sUmum.getDataRange().getValues();
+    let updatedCount = 0;
+    
+    for (let i = 1; i < dataUmum.length; i++) {
+      if (nomorSuratArray.includes(dataUmum[i][1])) {
+        sUmum.getRange(i + 1, 38).setValue(statusBaru); 
+        updatedCount++;
+      }
+    }
+    SpreadsheetApp.flush();
+    return { success: true, message: `${updatedCount} dokumen berhasil diubah statusnya menjadi ${statusBaru}.` };
+  } catch(e) {
+    return { success: false, message: e.toString() };
+  }
+}
+
+function hapusDataPengadaan(nomorSurat) {
+  try {
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    const dataUmum = sUmum.getDataRange().getValues();
+    let idPengadaan = "";
+    for (let i = 1; i < dataUmum.length; i++) {
+      if (dataUmum[i][1] == nomorSurat) {
+        idPengadaan = dataUmum[i][0]; sUmum.deleteRow(i + 1); break;
+      }
+    }
+    if(idPengadaan) {
+      const sBarang = ss.getSheetByName('DATA_BARANG');
+      const dBarang = sBarang.getDataRange().getValues();
+      for(let j = dBarang.length-1; j>=1; j--) if(dBarang[j][0] == idPengadaan) sBarang.deleteRow(j+1);
+    }
+    SpreadsheetApp.flush();
+    return { success: true, message: "Terhapus." };
+  } catch(e) { return { success: false, message: e.toString() }; }
+}
+
+// FORMAT TANGGAL YANG DIPERBAIKI SECARA ROBUST
+function formatTanggalIndo(dateValue) {
+  if (!dateValue) return '-';
+  const bulan = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+
+  // Jika input adalah object Date asli JS
+  if (Object.prototype.toString.call(dateValue) === '[object Date]') {
+    if (isNaN(dateValue.getTime())) return '-';
+    return dateValue.getDate().toString().padStart(2, '0') + "-" + bulan[dateValue.getMonth()] + "-" + dateValue.getFullYear();
+  }
+
+  // Jika berupa String
+  let str = dateValue.toString().trim();
+  
+  // Tangkap format YYYY-MM-DD atau ISO String
+  const match = str.match(/^(\d{4})-(\d{2})-(\d{2})(T.*)?$/);
+  if (match) {
+    return parseInt(match[3]).toString().padStart(2, '0') + "-" + bulan[parseInt(match[2]) - 1] + "-" + match[1];
+  }
+  
+  // Jika string format "Wed Mar 11 2026..." atau hasil konversi JS Date ke String
+  let parsedDate = new Date(str);
+  if (!isNaN(parsedDate.getTime()) && parsedDate.getFullYear() > 2000) {
+    return parsedDate.getDate().toString().padStart(2, '0') + "-" + bulan[parsedDate.getMonth()] + "-" + parsedDate.getFullYear();
+  }
+  
+  // Jika formatnya sudah Sintang, 11 Maret 2026
+  let clean = str.replace('Sintang,', '').trim();
+  if (/^\d{1,2}\s+[A-Za-z]+\s+\d{4}$/.test(clean)) {
+    return clean.split(/\s+/).join('-');
+  }
+
+  return str;
+}
+
+// =====================================
+// FUNGSI KHUSUS PEMBAYARAN
+// =====================================
+
+function getPembayaranData() {
+  try {
+    const sheet = ss.getSheetByName('DATA_PEMBAYARAN');
+    if (!sheet) return [];
+    
+    const data = sheet.getDataRange().getDisplayValues();
+    const headers = data[0];
+    let result = [];
+    
+    for (let i = 1; i < data.length; i++) {
+        let obj = {};
+        headers.forEach((h, idx) => { 
+            let val = data[i][idx];
+            if (h === 'TOTAL_NEGOSIASI' && val) {
+                let num = parseFloat(val.toString().replace(/[^0-9]/g, ''));
+                if (!isNaN(num) && num > 0) {
+                    val = num.toLocaleString('id-ID');
+                }
+            }
+            obj[h] = val; 
+        });
+        result.push(obj);
+    }
+    return result;
+  } catch(e) { return []; }
+}
+
+function getNomorUrutPembayaran() {
+  try {
+    const sheet = ss.getSheetByName('DATA_PEMBAYARAN');
+    let urut = 1;
+    if (sheet) {
+      let lastRow = sheet.getLastRow();
+      if (lastRow > 0) {
+         urut = lastRow;
+      }
+    }
+    let noStr = urut.toString().padStart(3, '0');
+    
+    const tgl = new Date();
+    const romawi = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X", "XI", "XII"];
+    const bln = romawi[tgl.getMonth()];
+    const thn = tgl.getFullYear();
+    
+    return {
+      BAP: `000.3.2/${noStr}/TJ-PURI/BAP/${bln}/${thn}`,
+      BASTP: `000.3.2/${noStr}/TJ-PURI/BASTP/${bln}/${thn}`,
+      BASTB: `000.3.2/${noStr}/TJ-PURI/BASTB/${bln}/${thn}`
+    };
+  } catch(e) {
+    return { BAP: "", BASTP: "", BASTB: "" };
+  }
+}
+
+function getDetailPembayaran(idPengadaan) {
+  try {
+    const sheet = ss.getSheetByName('DATA_PEMBAYARAN');
+    if(!sheet) return null;
+    const data = sheet.getDataRange().getDisplayValues();
+    const headers = data[0];
+    
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] === idPengadaan) {
+        let detail = {};
+        headers.forEach((h, index) => detail[h] = data[i][index]);
+        return detail;
+      }
+    }
+    return null;
+  } catch(e) { return null; }
+}
+
+function simpanDataPembayaran(formData) {
+  try {
+    const sheet = ss.getSheetByName('DATA_PEMBAYARAN');
+    if (!sheet) throw new Error("Sheet DATA_PEMBAYARAN tidak ditemukan");
+
+    const sPejabat = ss.getSheetByName('DATA_PEJABAT').getDataRange().getValues();
+    let nipPPTK = "-";
+    let pangkatPPTK = "-";
+    let pptk = sPejabat.find(r => r[1] == formData.Nama_PPTK);
+    if(pptk) {
+        pangkatPPTK = pptk[3] || "-";
+        nipPPTK = pptk[4] || "-";
+    }
+    
+    const data = sheet.getDataRange().getValues();
+    let rowIndex = -1;
+    for (let i = 1; i < data.length; i++) {
+      if (data[i][0] == formData.ID_Pengadaan) {
+        rowIndex = i + 1;
+        break;
+      }
+    }
+    
+    const rowData = [
+      formData.ID_Pengadaan,                            // A
+      formData.Nama_Paket_Belanja,                      // B
+      formData.Nilai_belanja,                           // C
+      formData.Terbilang,                               // D
+      formData.Nama_PPTK,                               // E
+      formData.NAMA_PENYEDIA,                           // F
+      formData.Nama_Pembantu_Pengurus_Penyimpan_Barang, // G
+      formData.TANGGAL_KWITANSI,                        // H
+      formData.NO_BAP,                                  // I
+      formData.TANGGAL_BAP,                             // J
+      formData.NO_BAST_PENYEDIA,                        // K
+      formData.TANGGAL_BAST_PENYEDIA,                   // L
+      formData.NO_BAST_PENGURUS,                        // M
+      formData.TANGGAL_BAST_PENGURUS,                   // N
+      formData.STATUS,                                  // O
+      formData.NO_SURAT_PESANAN,                        // P
+      formData.TANGGAL_PESANAN,                         // Q
+      formData.RINCIAN_NEGOSIASI,                       // R
+      formData.TOTAL_NEGOSIASI,                         // S
+      formData.SELISIH_NEGOSIASI,                       // T
+      nipPPTK,                                          // U
+      pangkatPPTK                                       // V
+    ];
+    
+    if (rowIndex > -1) {
+      sheet.getRange(rowIndex, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      sheet.appendRow(rowData);
+    }
+    
+    SpreadsheetApp.flush();
+    return { success: true, message: "Data Pembayaran Berhasil Disimpan!" };
+  } catch(e) { return { success: false, message: e.toString() }; }
+}
+
+// =====================================
+// FUNGSI CETAK KE TEMPLATE PEMBAYARAN
+// =====================================
+function generateCetakPembayaran(idPengadaan) {
+  try {
+    const detail = getDetailPembayaran(idPengadaan); 
+    if (!detail) throw new Error("Data Pembayaran belum dibuat/disimpan. Silakan simpan form pembayaran terlebih dahulu.");
+
+    const dataPengadaanLengkap = getFullDetail(detail.ID_Pengadaan || idPengadaan);
+    const barang = dataPengadaanLengkap ? dataPengadaanLengkap.barang : [];
+    const infoUmum = dataPengadaanLengkap ? dataPengadaanLengkap.info : {};
+
+    const sPejabat = ss.getSheetByName('DATA_PEJABAT').getDataRange().getValues();
+    let pptk = sPejabat.find(r => r[1] == detail.Nama_PPTK);
+    if(pptk) {
+        detail.NIP_PPTK = pptk[4];
+        detail.PANGKAT_PPTK = pptk[3];
+        detail.JABATAN_PPTK = pptk[2];
+    }
+    let pengurus = sPejabat.find(r => r[1] == detail.Nama_Pembantu_Pengurus_Penyimpan_Barang);
+    if(pengurus) {
+        detail.NIP_PENGURUS = pengurus[4];
+        detail.PANGKAT_PENGURUS = pengurus[3];
+        detail.JABATAN_PENGURUS = pengurus[2];
+    }
+
+    const sPenyedia = ss.getSheetByName('DATA_PENYEDIA').getDataRange().getValues();
+    let penyedia = sPenyedia.find(r => r[1] == detail.NAMA_PENYEDIA);
+    if(penyedia) {
+        detail.ALAMAT_PENYEDIA = penyedia[2];
+        detail.DIREKTUR_PENYEDIA = penyedia[3];
+        detail.NAMA_BANK_PENYEDIA = penyedia[4];
+        detail.NO_REKENING_PENYEDIA = penyedia[5];
+        detail.NPWP_PENYEDIA = penyedia[6];
+        detail.JABATAN_PENYEDIA = penyedia[7] || "Direktur";
+        detail.REK_ATAS_NAMA = penyedia[8] || "-";
+    }
+
+    for(let k in infoUmum) {
+        if(!detail[k]) detail[k] = infoUmum[k];
+    }
+
+    const sKegiatan = ss.getSheetByName('DATA_KEGIATAN').getDataRange().getValues();
+    let kegiatan = sKegiatan.find(r => r[2] == detail.Nama_Kegiatan && r[4] == detail.Nama_Sub_Kegiatan && r[7] == detail.NAMA_BELANJA);
+    if(!kegiatan) kegiatan = sKegiatan.find(r => r[2] == detail.Nama_Kegiatan && r[4] == detail.Nama_Sub_Kegiatan); 
+    
+    if(kegiatan) {
+        detail.KODE_REK_KEGIATAN = kegiatan[1];     
+        detail.KODE_REK_SUB_KEGIATAN = kegiatan[3];
+        detail.REK_BELANJA = detail.REK_BELANJA || kegiatan[6];
+        detail.NAMA_BELANJA = detail.NAMA_BELANJA || kegiatan[7];
+    } else {
+        detail.KODE_REK_KEGIATAN = "-";
+        detail.KODE_REK_SUB_KEGIATAN = "-";
+        detail.REK_BELANJA = detail.REK_BELANJA || "-";
+        detail.NAMA_BELANJA = detail.NAMA_BELANJA || "-";
+    }
+
+    const dateFields = [
+      { key: 'TANGGAL_BAP', suffix: 'BAP' },
+      { key: 'TANGGAL_BAST_PENYEDIA', suffix: 'BAST_PENYEDIA' },
+      { key: 'TANGGAL_BAST_PENGURUS', suffix: 'BAST_PENGURUS' },
+      { key: 'TANGGAL_KWITANSI', suffix: 'KWITANSI' },
+      { key: 'TANGGAL_PESANAN', suffix: 'PESANAN' }
+    ];
+
+    dateFields.forEach(df => {
+      let dateVal = detail[df.key];
+      if (dateVal && typeof dateVal === 'string') {
+        const match = dateVal.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        if (match) {
+          const y = parseInt(match[1]);
+          const m = parseInt(match[2]);
+          const d = parseInt(match[3]);
+          const dateObj = new Date(y, m - 1, d);
+          
+          const hariArr = ["Minggu", "Senin", "Selasa", "Rabu", "Kamis", "Jumat", "Sabtu"];
+          const bulanArr = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
+          
+          detail[`HARI_${df.suffix}`] = hariArr[dateObj.getDay()];
+          detail[`TGL_TERBILANG_${df.suffix}`] = penyebut(d).trim();
+          detail[`BULAN_TERBILANG_${df.suffix}`] = bulanArr[m - 1];
+          detail[`TAHUN_TERBILANG_${df.suffix}`] = penyebut(y).trim();
+        } else {
+          detail[`HARI_${df.suffix}`] = "-";
+          detail[`TGL_TERBILANG_${df.suffix}`] = "-";
+          detail[`BULAN_TERBILANG_${df.suffix}`] = "-";
+          detail[`TAHUN_TERBILANG_${df.suffix}`] = "-";
+        }
+      } else {
+          detail[`HARI_${df.suffix}`] = "-";
+          detail[`TGL_TERBILANG_${df.suffix}`] = "-";
+          detail[`BULAN_TERBILANG_${df.suffix}`] = "-";
+          detail[`TAHUN_TERBILANG_${df.suffix}`] = "-";
+      }
+    });
+
+    const waktuCetak = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd MMMM yyyy HH:mm:ss 'WIB'");
+    detail['WAKTU_CETAK'] = waktuCetak;
+
+    const safeNomor = idPengadaan.replace(/\//g, "-");
+    const copyTitle = `Dokumen_Pembayaran_${safeNomor}`;
+    const templateFile = DriveApp.getFileById(TEMPLATE_PEMBAYARAN_ID);
+    
+    let copyFile;
+    try {
+      const folder = templateFile.getParents().next();
+      copyFile = templateFile.makeCopy(copyTitle, folder);
+    } catch(folderError) { 
+      copyFile = templateFile.makeCopy(copyTitle); 
+    }
+    
+    const doc = DocumentApp.openById(copyFile.getId());
+    const body = doc.getBody();
+    const footer = doc.getFooter();
+
+    for (let key in detail) {
+      if (detail[key] !== undefined && detail[key] !== null) {
+        let val = detail[key].toString();
+        
+        if(key === "Nilai_belanja" || key === "NILAI_BELANJA") {
+            val = val.replace(/Rp\s?/gi, '').trim();
+        }
+        
+        if(key.includes("TANGGAL") || key.includes("Tanggal") || key.includes("Tgl")) {
+          val = formatTanggalIndo(val);
+        }
+        body.replaceText(`{{${key}}}`, val);
+        if(footer) footer.replaceText(`{{${key}}}`, val); 
+      } else {
+        body.replaceText(`{{${key}}}`, "-");
+        if(footer) footer.replaceText(`{{${key}}}`, "-"); 
+      }
+    }
+    
+    let savedNego = [];
+    if(detail.RINCIAN_NEGOSIASI) {
+        try { savedNego = JSON.parse(detail.RINCIAN_NEGOSIASI); } catch(e){}
+    }
+
+    let tableData = [['No', 'Nama Barang / Jasa', 'Kuantitas', 'Satuan', 'Harga (Rp.)', 'Jumlah Total (Rp.)']];
+    let nilaiTabel = 0;
+    barang.forEach((b, i) => {
+      let hargaSat = parseInt(b.Harga) || 0;
+      let totalItem = parseInt(b.Total.replace(/[^0-9]/g, "")) || 0;
+      
+      if(savedNego.length > 0 && savedNego[i]) {
+          hargaSat = savedNego[i].hargaNegoSebelumPajak || hargaSat;
+          totalItem = savedNego[i].totalNego || totalItem;
+      }
+      
+      nilaiTabel += totalItem;
+      tableData.push([
+        (i + 1).toString() + ".", b.Nama, b.Qty.toString(), b.Satuan,
+        `${hargaSat.toLocaleString('id-ID')}`, `${totalItem.toLocaleString('id-ID')}` 
+      ]);
+    });
+
+    let isPKP = infoUmum.STATUS_PKP !== "Non PKP"; 
+    let isUMKK = infoUmum.STATUS_UMKK === "UMKK";
+    let tarifPPh = 0;
+    let textPPh = "";
+    
+    if(isUMKK) {
+        tarifPPh = 0.005;
+        textPPh = "PPh Final UMKK (0.5%)";
+    } else {
+        tarifPPh = (infoUmum.JENIS_PENGADAAN === "Barang" || infoUmum['JENIS _PENGADAAN'] === "Barang") ? 0.015 : 0.02;
+        textPPh = (infoUmum.JENIS_PENGADAAN === "Barang" || infoUmum['JENIS _PENGADAAN'] === "Barang") ? "PPh Pasal 22 (1.5%)" : "PPh Pasal 23 (2%)";
+    }
+
+    let dpp, ppn, pph, nilaiKotor, nilaiBersih;
+    
+    if (isPKP) {
+        if (infoUmum.STATUS_PAJAK === "Sudah Termasuk Pajak") {
+            nilaiKotor = nilaiTabel;
+            dpp = nilaiKotor / (1 + 0.11 + tarifPPh);
+            ppn = dpp * 0.11; pph = dpp * tarifPPh;
+            nilaiBersih = nilaiKotor - ppn - pph;
+        } else {
+            dpp = nilaiTabel;
+            ppn = dpp * 0.11; pph = dpp * tarifPPh;
+            nilaiKotor = dpp + ppn + pph;
+            nilaiBersih = dpp; 
+        }
+    } else {
+        dpp = nilaiTabel; ppn = 0; pph = 0;
+        nilaiKotor = dpp; nilaiBersih = dpp;
+    }
+
+    tableData.push(['', 'Grand Total (Nilai Kontrak)', '', '', '', Math.round(nilaiKotor).toLocaleString('id-ID')]);
+    tableData.push(['', 'PPN (11%)', '', '', '', Math.round(ppn).toLocaleString('id-ID')]);
+    tableData.push(['', textPPh, '', '', '', Math.round(pph).toLocaleString('id-ID')]);
+    tableData.push(['', 'Jumlah yang Diterima', '', '', '', Math.round(nilaiBersih).toLocaleString('id-ID')]);
+
+    const targetTags = ['{{TABEL_RINCIAN_PEMBAYARAN}}', '{{TABEL_BAST}}'];
+    
+    targetTags.forEach(tag => {
+      let phTabel = body.findText(tag);
+      while (phTabel != null) {
+        const el = phTabel.getElement(); const parent = el.getParent();
+        let idx = parent.getParent().getChildIndex(parent);
+
+        let table = parent.getParent().insertTable(idx, tableData);
+        table.setColumnWidth(0, 30);   
+        table.setColumnWidth(1, 180);  
+        table.setColumnWidth(2, 60);   
+        table.setColumnWidth(3, 70);   
+        table.setColumnWidth(4, 80);   
+        table.setColumnWidth(5, 90);   
+        
+        let totalRows = table.getNumRows();
+        for(let r=0; r<totalRows; r++) {
+          let row = table.getRow(r);
+          for(let c=0; c<row.getNumCells(); c++) {
+            let cell = row.getCell(c);
+            
+            cell.setPaddingTop(2); cell.setPaddingBottom(2);
+            cell.setPaddingLeft(3); cell.setPaddingRight(3);
+
+            let p = cell.getChild(0).asParagraph();
+            p.editAsText().setFontSize(9);
+            
+            if(r === 0) {
+              p.setBold(true).setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+            } else if(r >= totalRows - 4) {
+              p.setBold(true);
+              if (r === totalRows - 1) cell.setBackgroundColor('#f4f7f6'); 
+              if(c === 1 || c === 5) p.setAlignment(DocumentApp.HorizontalAlignment.RIGHT); 
+            } else {
+              if(c === 0 || c === 2 || c === 3) p.setAlignment(DocumentApp.HorizontalAlignment.CENTER); 
+              else if(c === 1) p.setAlignment(DocumentApp.HorizontalAlignment.LEFT); 
+              else if(c === 4 || c === 5) p.setAlignment(DocumentApp.HorizontalAlignment.RIGHT); 
+            }
+          }
+        }
+        el.removeFromParent(); 
+        phTabel = body.findText(tag); 
+      }
+    });
+
+    doc.saveAndClose();
+    return { success: true, url: copyFile.getUrl() };
+  } catch (e) { 
+    return { success: false, message: "Error Cetak Pembayaran: " + e.message }; 
+  }
+}
+
+// =====================================
+// FUNGSI CETAK KE TEMPLATE GOOGLE DOC (PENGADAAN)
+// =====================================
+function generateCetak(nomorSurat) {
+  try {
+    const detail = getFullDetail(nomorSurat);
+    if (!detail) throw new Error("Data tidak ditemukan.");
+
+    const safeNomorSurat = nomorSurat.replace(/\//g, "-");
+    const copyTitle = `Dokumen_Pengadaan_${safeNomorSurat}`;
+    const templateFile = DriveApp.getFileById(TEMPLATE_DOC_ID);
+    
+    let copyFile;
+    try {
+      const folder = templateFile.getParents().next();
+      copyFile = templateFile.makeCopy(copyTitle, folder);
+    } catch(folderError) { copyFile = templateFile.makeCopy(copyTitle); }
+    
+    const doc = DocumentApp.openById(copyFile.getId());
+    const body = doc.getBody();
+    const footer = doc.getFooter();
+
+    const info = detail.info;
+
+    const sKegiatan = ss.getSheetByName('DATA_KEGIATAN').getDataRange().getValues();
+    let kegiatan = sKegiatan.find(r => r[2] == info.Nama_Kegiatan && r[4] == info.Nama_Sub_Kegiatan && r[7] == info.NAMA_BELANJA);
+    if(!kegiatan) kegiatan = sKegiatan.find(r => r[2] == info.Nama_Kegiatan && r[4] == info.Nama_Sub_Kegiatan);
+    
+    if(kegiatan) {
+        info.KODE_REK_KEGIATAN = kegiatan[1];
+        info.KODE_REK_SUB_KEGIATAN = kegiatan[3];
+        info.REK_BELANJA = info.REK_BELANJA || kegiatan[6];
+        info.NAMA_BELANJA = info.NAMA_BELANJA || kegiatan[7];
+    } else {
+        info.KODE_REK_KEGIATAN = "-";
+        info.KODE_REK_SUB_KEGIATAN = "-";
+        info.REK_BELANJA = info.REK_BELANJA || "-";
+        info.NAMA_BELANJA = info.NAMA_BELANJA || "-";
+    }
+
+    const waktuCetak = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd MMMM yyyy HH:mm:ss 'WIB'");
+    info['WAKTU_CETAK'] = waktuCetak;
+
+    for (let key in info) {
+      if(info[key]) {
+        let val = info[key].toString();
+        val = formatTanggalIndo(val); 
+        body.replaceText(`{{${key}}}`, val);
+        if(footer) footer.replaceText(`{{${key}}}`, val); 
+      } else {
+        body.replaceText(`{{${key}}}`, "-");
+        if(footer) footer.replaceText(`{{${key}}}`, "-"); 
+      }
+    }
+
+    let phPermohonan = body.findText('{{TABEL_PERMOHONAN}}');
+    while (phPermohonan != null) {
+      const el = phPermohonan.getElement(); const parent = el.getParent();
+      let idx = parent.getParent().getChildIndex(parent);
+
+      let tableData = [['No', 'Nama Barang/Produk', 'Satuan', 'Satuan', 'Harga satuan (Rp.)', 'Kwantum Belanja', 'Jumlah Harga (Rp.)']];
+      
+      detail.barang.forEach((b, i) => {
+        tableData.push([
+          (i + 1).toString() + ".", b.Nama, b.Satuan, b.Satuan, 
+          `${parseInt(b.Harga).toLocaleString('id-ID')}`, b.Qty.toString(), `${parseInt(b.Total).toLocaleString('id-ID')}` 
+        ]);
+      });
+
+      let grandTotalStr = detail.info.Grand_Total_Belanja.replace("Rp ", "");
+      tableData.push(['', 'Jumlah Total Harga (Rp.) /\nHarga Sudah Termasuk pajak', '', '', '', '', grandTotalStr]);
+
+      let table = parent.getParent().insertTable(idx, tableData);
+      
+      table.setColumnWidth(0, 25);   
+      table.setColumnWidth(1, 130);  
+      table.setColumnWidth(2, 45);   
+      table.setColumnWidth(3, 45);   
+      table.setColumnWidth(4, 75);   
+      table.setColumnWidth(5, 55);   
+      table.setColumnWidth(6, 75);   
+      
+      let lastRowIndex = table.getNumRows() - 1;
+      for(let r=0; r<table.getNumRows(); r++) {
+        let row = table.getRow(r);
+        for(let c=0; c<row.getNumCells(); c++) {
+          let cell = row.getCell(c);
+          cell.setPaddingTop(2); cell.setPaddingBottom(2); cell.setPaddingLeft(3); cell.setPaddingRight(3);
+          let p = cell.getChild(0).asParagraph();
+          p.editAsText().setFontSize(9);
+          
+          if(r === 0) {
+            p.setBold(true).setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+          } else if(r === lastRowIndex) {
+            p.setBold(true);
+            if(c === 1 || c === 6) p.setAlignment(DocumentApp.HorizontalAlignment.RIGHT); 
+          } else {
+            if(c === 0 || c === 2 || c === 3 || c === 5) p.setAlignment(DocumentApp.HorizontalAlignment.CENTER); 
+            else if(c === 1) p.setAlignment(DocumentApp.HorizontalAlignment.LEFT); 
+            else if(c === 4 || c === 6) p.setAlignment(DocumentApp.HorizontalAlignment.RIGHT); 
+          }
+        }
+      }
+      el.removeFromParent();
+      phPermohonan = body.findText('{{TABEL_PERMOHONAN}}');
+    }
+
+    let phKuantitas = body.findText('{{TABEL_KUANTITAS}}');
+    while (phKuantitas != null) {
+      const el = phKuantitas.getElement(); const parent = el.getParent();
+      let idx = parent.getParent().getChildIndex(parent);
+
+      let tableData = [['No', 'Nama Barang', 'Kuantitas', 'Satuan']];
+      detail.barang.forEach((b, i) => {
+        tableData.push([ (i + 1).toString() + ".", b.Nama, b.Qty.toString(), b.Satuan ]);
+      });
+
+      let table = parent.getParent().insertTable(idx, tableData);
+      
+      table.setColumnWidth(0, 25);
+      table.setColumnWidth(1, 235);
+      table.setColumnWidth(2, 90);
+      table.setColumnWidth(3, 100);
+      
+      for(let r=0; r<table.getNumRows(); r++) {
+        let row = table.getRow(r);
+        for(let c=0; c<row.getNumCells(); c++) {
+          let cell = row.getCell(c);
+          cell.setPaddingTop(2); cell.setPaddingBottom(2); cell.setPaddingLeft(3); cell.setPaddingRight(3);
+          let p = cell.getChild(0).asParagraph();
+          p.editAsText().setFontSize(9);
+          
+          if(r === 0) {
+            p.setBold(true).setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+          } else {
+            if(c === 0 || c === 2 || c === 3) p.setAlignment(DocumentApp.HorizontalAlignment.CENTER); 
+            else if (c === 1) p.setAlignment(DocumentApp.HorizontalAlignment.LEFT); 
+          }
+        }
+      }
+      el.removeFromParent();
+      phKuantitas = body.findText('{{TABEL_KUANTITAS}}');
+    }
+
+    let phSpesifikasi = body.findText('{{TABEL_SPESIFIKASI}}');
+    while (phSpesifikasi != null) {
+      const el = phSpesifikasi.getElement(); const parent = el.getParent();
+      let idx = parent.getParent().getChildIndex(parent);
+
+      let tableData = [['No', 'Nama barang / jasa', 'Merk', 'Spesifikasi Teknis', 'Gambar', 'Ket (Keterangan)']];
+      detail.barang.forEach((b, i) => {
+        tableData.push([ (i + 1).toString() + ".", b.Nama, b.Merk || '-', b.Spek || '-', '', b.Ket || '-' ]);
+      });
+
+      let table = parent.getParent().insertTable(idx, tableData);
+      
+      table.setColumnWidth(0, 25);
+      table.setColumnWidth(1, 90);
+      table.setColumnWidth(2, 60);
+      table.setColumnWidth(3, 110);
+      table.setColumnWidth(4, 100);
+      table.setColumnWidth(5, 65);
+
+      for(let r=0; r<table.getNumRows(); r++) {
+        let row = table.getRow(r);
+        for(let c=0; c<row.getNumCells(); c++) {
+          let cell = row.getCell(c);
+          cell.setPaddingTop(2); cell.setPaddingBottom(2); cell.setPaddingLeft(3); cell.setPaddingRight(3);
+          let p = cell.getChild(0).asParagraph();
+          p.editAsText().setFontSize(9);
+          
+          if(r === 0) {
+            p.setBold(true).setAlignment(DocumentApp.HorizontalAlignment.CENTER);
+          } else {
+            if (c === 0 || c === 4) p.setAlignment(DocumentApp.HorizontalAlignment.CENTER); 
+            else p.setAlignment(DocumentApp.HorizontalAlignment.LEFT); 
+          }
+        }
+      }
+
+      detail.barang.forEach((b, i) => {
+        if (b.Link_Gambar) {
+          try {
+            let fileId = b.Link_Gambar.match(/[-\w]{25,}/);
+            if (fileId) {
+              let imageBlob = DriveApp.getFileById(fileId[0]).getBlob();
+              let imgCell = table.getRow(i+1).getCell(4); 
+              let img = imgCell.insertImage(0, imageBlob);
+              let width = img.getWidth(); let height = img.getHeight();
+              if(width > 90) { img.setWidth(90); img.setHeight(height * (90 / width)); }
+            }
+          } catch(err) { Logger.log("Gagal memuat gambar: " + err); }
+        }
+      });
+      el.removeFromParent();
+      phSpesifikasi = body.findText('{{TABEL_SPESIFIKASI}}');
+    }
+
+    doc.saveAndClose();
+    return { success: true, url: copyFile.getUrl() };
+  } catch (e) { return { success: false, message: "Error Cetak: " + e.message }; }
+}
+
+function generateLaporanPDF(tipeLaporan) {
+  try {
+    const data = getPengadaanData();
+    const now = new Date();
+    const curYear = now.getFullYear().toString();
+    const curMonth = now.getMonth();
+    const curDay = now.getDate().toString().padStart(2, '0');
+    const months = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+    const curMonthName = months[curMonth];
+
+    // Ambil Data Pesanan dari Modul Pembayaran (Gunakan getDisplayValues agar aman)
+    const payMap = {};
+    try {
+        const sPay = ss.getSheetByName('DATA_PEMBAYARAN');
+        if (sPay) {
+            const pData = sPay.getDataRange().getDisplayValues();
+            for(let i=1; i<pData.length; i++) {
+                payMap[pData[i][0]] = {
+                    pesanan: pData[i][15] || '-',
+                    tglPesanan: pData[i][16] || '-',
+                    nego: pData[i][18] || ''
+                };
+            }
+        }
+    } catch(e) {}
+
+    let filteredData = [];
+    
+    data.forEach(item => {
+       let include = false;
+       let dateStr = item.Tempat_Tanggal_Penetapan || "";
+
+       if (tipeLaporan === 'Tahun' && dateStr.includes(curYear)) include = true;
+       else if (tipeLaporan === 'Bulan' && dateStr.includes(curYear) && dateStr.includes(curMonthName)) include = true;
+       else if (tipeLaporan === 'Hari' && dateStr.includes(curYear) && dateStr.includes(curMonthName)) {
+           let str1 = curDay + " " + curMonthName;
+           let str2 = now.getDate().toString() + " " + curMonthName;
+           if(dateStr.includes(str1) || dateStr.includes(str2)) include = true;
+       }
+
+       if(include) {
+           filteredData.push(item);
+       }
+    });
+
+    let totalSeluruh = 0;
+    let rowsHtml = '';
+    filteredData.forEach((r, i) => {
+        let pInfo = payMap[r.ID_Pengadaan] || {pesanan: '-', tglPesanan: '-', nego: ''};
+        let cleanTgl = r.Tempat_Tanggal_Penetapan ? formatTanggalIndo(r.Tempat_Tanggal_Penetapan.replace('Sintang, ', '')) : '-';
+        let tglPes = pInfo.tglPesanan && pInfo.tglPesanan !== '-' ? formatTanggalIndo(pInfo.tglPesanan) : '-';
+
+        let suratGabungan = `
+            <div style="margin-bottom:4px;"><b>Surat:</b> ${r.Nomor_Surat}<br><span style="color:#222;">Tgl: ${cleanTgl}</span></div>
+            <div style="border-top: 1px dotted #999; padding-top: 4px;"><b>Pesanan:</b> ${pInfo.pesanan}<br><span style="color:#222;">Tgl: ${tglPes}</span></div>
+        `;
+
+        let numBelanja = r.Nilai_Belanja_Raw || 0;
+        if (pInfo.nego && pInfo.nego.toString().trim() !== "0" && pInfo.nego.toString().trim() !== "") {
+            let parsedNego = parseFloat(pInfo.nego.toString().replace(/[^0-9]/g, ''));
+            if (parsedNego > 0) numBelanja = parsedNego;
+        }
+        totalSeluruh += numBelanja;
+        let nilaiTampil = "Rp " + numBelanja.toLocaleString('id-ID');
+
+        rowsHtml += `<tr>
+            <td style="text-align:center; vertical-align:top;">${i+1}</td>
+            <td style="vertical-align:top;">${suratGabungan}</td>
+            <td style="vertical-align:top; text-align:justify;">${r.Nama_Paket_Belanja}</td>
+            <td style="vertical-align:top;">${r.NAMA_PENYEDIA || '-'}</td>
+            <td style="text-align:center; vertical-align:top;">${r.METODE_PENGADAAN}</td>
+            <td style="text-align:right; vertical-align:top; white-space:nowrap; font-weight:bold; color:#1e7e34;">${nilaiTampil}</td>
+        </tr>`;
+    });
+
+    const html = `
+    <html>
+      <head>
+        <style>
+          * { font-family: 'Helvetica Neue', 'Helvetica', 'Arial', sans-serif; font-size: 8.5px; color: #000000; box-sizing: border-box;}
+          body { margin: 0; padding: 0; }
+          .header { text-align: center; margin-bottom: 20px; }
+          .header h2 { margin: 0; font-size: 13px; font-weight: bold; color: #0A3A6A; text-transform: uppercase; letter-spacing: 1px;}
+          .header h3 { margin: 4px 0; font-size: 11px; font-weight: bold; color: #000000; }
+          .header p { font-size: 8.5px; font-weight: bold; margin-top: 8px; color: #000000; padding-bottom: 10px; border-bottom: 2px solid #F4D03F; display: inline-block; padding-left: 20px; padding-right: 20px;}
+          table { width: 100%; border-collapse: collapse; margin-bottom: 20px; table-layout: auto;}
+          th, td { border: 1px solid #CBD5E1; padding: 6px 8px; text-align: left; color: #000000; vertical-align: top;}
+          th { background-color: #F4D03F; color: #000000; text-align: center; font-size: 8.5px; text-transform: uppercase; font-weight: bold; border-top: 2px solid #0A3A6A; border-bottom: 2px solid #0A3A6A; }
+          tr:nth-child(even) td { background-color: #F8FAFC; }
+          .total-row td { font-weight: bold; background-color: #DDEBF7 !important; border-top: 2px solid #0A3A6A; border-bottom: 2px solid #0A3A6A; font-size: 9.5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h2>LAPORAN PENGADAAN BARANG & JASA</h2>
+          <h3>UPTD PUSKESMAS TANJUNG PURI</h3>
+          <p>Periode: ${tipeLaporan === 'Hari' ? curDay + '-' + curMonthName + '-' + curYear : tipeLaporan === 'Bulan' ? curMonthName + ' ' + curYear : 'Tahun ' + curYear}</p>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th width="4%">No</th>
+              <th width="28%">Informasi Surat & Pesanan</th>
+              <th width="32%">Uraian Paket Belanja</th>
+              <th width="15%">Nama Penyedia</th>
+              <th width="10%">Metode</th>
+              <th width="11%">Nilai Belanja</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml.length > 0 ? rowsHtml : '<tr><td colspan="6" style="text-align:center; padding:15px; font-style:italic;">Tidak ada pengadaan pada periode ini</td></tr>'}
+            <tr class="total-row">
+              <td colspan="5" style="text-align:right;">TOTAL KESELURUHAN BELANJA PENGADAAN</td>
+              <td style="text-align:right; white-space:nowrap; color:#0A3A6A;">Rp ${totalSeluruh.toLocaleString('id-ID')}</td>
+            </tr>
+          </tbody>
+        </table>
+        
+        <div style="width: 100%; margin-top: 30px;">
+          <table style="width:100%; border:none;">
+            <tr>
+              <td style="border:none; width:70%; background-color:transparent;"></td>
+              <td style="border:none; width:30%; text-align:center; font-size: 9px; color: #000000; vertical-align:bottom; background-color:transparent;">
+                Sintang, ${curDay}-${curMonthName}-${curYear}<br>
+                <br><br><br><br>
+                <b>Admin / Bagian Keuangan TJP</b>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </body>
+    </html>`;
+
+    const blob = Utilities.newBlob(html, MimeType.HTML).setName("Laporan_Pengadaan.html");
+    const pdf = blob.getAs(MimeType.PDF).setName(`Laporan_Pengadaan_${tipeLaporan}_${curDay}${curMonthName}.pdf`);
+
+    return { success: true, data: Utilities.base64Encode(pdf.getBytes()), filename: pdf.getName() };
+  } catch (e) {
+    return { success: false, message: e.toString() };
+  }
+}
+
+function generateLaporanRealisasiPDF(tipeLaporan) {
+  try {
+    // Ambil string mentah menggunakan getDisplayValues agar tidak menjadi raw Date Object
+    let payData = [];
+    const sheetPay = ss.getSheetByName('DATA_PEMBAYARAN');
+    if (sheetPay) {
+      const pDisplay = sheetPay.getDataRange().getDisplayValues();
+      const pHead = pDisplay[0];
+      for (let i = 1; i < pDisplay.length; i++) {
+        let obj = {};
+        pHead.forEach((h, idx) => { obj[h] = pDisplay[i][idx]; });
+        payData.push(obj);
+      }
+    }
+    
+    // --- 1. BANGUN HIERARKI REKENING DARI DATA KEGIATAN ---
+    const sKegiatan = ss.getSheetByName('DATA_KEGIATAN');
+    let tree = {}; 
+    
+    if (sKegiatan) {
+        const dataKeg = sKegiatan.getDataRange().getValues();
+        for(let i=1; i<dataKeg.length; i++) {
+            let kKode = dataKeg[i][1]; let kNama = dataKeg[i][2];
+            let sKode = dataKeg[i][3]; let sNama = dataKeg[i][4];
+            let rKode = dataKeg[i][6]; let rNama = dataKeg[i][7];
+            let pagu = parseFloat(dataKeg[i][5]) || 0;
+
+            if (!kKode || !kNama) continue;
+            let kKey = kKode + " - " + kNama;
+            if (!tree[kKey]) tree[kKey] = { pagu: 0, real: 0, subs: {} };
+
+            if (!sKode || !sNama) continue;
+            let sKey = sKode + " - " + sNama;
+            if (!tree[kKey].subs[sKey]) tree[kKey].subs[sKey] = { pagu: 0, real: 0, reks: {} };
+
+            if (!rKode || !rNama) continue;
+            let rKey = rKode + " - " + rNama;
+            if (!tree[kKey].subs[sKey].reks[rKey]) {
+                tree[kKey].subs[sKey].reks[rKey] = { pagu: 0, real: 0 };
+            }
+
+            tree[kKey].subs[sKey].reks[rKey].pagu += pagu;
+            tree[kKey].subs[sKey].pagu += pagu;
+            tree[kKey].pagu += pagu;
+        }
+    }
+
+    // --- 2. MAP ID_PENGADAAN KE KODE REKENING ---
+    let mapUmum = {};
+    const sUmum = ss.getSheetByName('DATA_UMUM');
+    if (sUmum) {
+        const dataUmum = sUmum.getDataRange().getValues();
+        for(let i=1; i<dataUmum.length; i++) {
+            let id = dataUmum[i][0];
+            let nKeg = dataUmum[i][6]; let nSub = dataUmum[i][7]; let rKode = dataUmum[i][46];
+            
+            let matchKKey = null, matchSKey = null, matchRKey = null;
+
+            for (let k in tree) {
+                if (k.includes(nKeg)) {
+                    matchKKey = k;
+                    for (let s in tree[k].subs) {
+                        if (s.includes(nSub)) {
+                            matchSKey = s;
+                            for (let r in tree[k].subs[s].reks) {
+                                if (rKode && r.includes(rKode)) {
+                                    matchRKey = r; break;
+                                }
+                            }
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+            mapUmum[id] = { kKey: matchKKey, sKey: matchSKey, rKey: matchRKey };
+        }
+    }
+
+    const now = new Date();
+    const curYear = now.getFullYear().toString();
+    const curMonth = now.getMonth();
+    const curDay = now.getDate().toString().padStart(2, '0');
+    const months = ["Januari","Februari","Maret","April","Mei","Juni","Juli","Agustus","September","Oktober","November","Desember"];
+    const curMonthName = months[curMonth];
+
+    let totalRealisasiAll = 0;
+    let totalPaguAll = 0;
+
+    // --- 3. MASUKKAN DATA REALISASI KE TREE ---
+    payData.forEach(item => {
+       if (item.STATUS !== 'Lunas' && item.Status !== 'Lunas') return;
+
+       let include = false;
+       let dateStr = item.TANGGAL_KWITANSI || item.Tanggal_Kwitansi || item.TANGGAL_BAP || "";
+
+       let pYear = curYear, pMonth = curMonth, pDay = parseInt(curDay);
+       
+       if(dateStr) {
+           let parsedStr = formatTanggalIndo(dateStr); 
+           // expected output: DD-Bulan-YYYY
+           if(parsedStr !== '-' && parsedStr.includes('-')) {
+               let parts = parsedStr.split('-');
+               pDay = parseInt(parts[0]);
+               pMonth = months.indexOf(parts[1]);
+               pYear = parts[2];
+           }
+       }
+
+       if (tipeLaporan === 'Tahun' && pYear === curYear) include = true;
+       else if (tipeLaporan === 'Bulan' && pYear === curYear && pMonth === curMonth) include = true;
+       else if (tipeLaporan === 'Hari' && pYear === curYear && pMonth === curMonth && pDay === parseInt(curDay)) include = true;
+
+       if(include) {
+           let strNego = item.TOTAL_NEGOSIASI || item.Total_Negosiasi || "";
+           let realVal = 0;
+           if (strNego && strNego.toString().trim() !== "0" && strNego.toString().trim() !== "") {
+               realVal = parseFloat(strNego.toString().replace(/[^0-9]/g, '')) || 0;
+           }
+
+           if (realVal > 0) {
+               let p_id = item.ID_Pengadaan || item.ID_PENGADAAN;
+               let keys = mapUmum[p_id];
+               
+               if (keys && keys.kKey && keys.sKey && keys.rKey) {
+                   tree[keys.kKey].subs[keys.sKey].reks[keys.rKey].real += realVal;
+                   tree[keys.kKey].subs[keys.sKey].real += realVal;
+                   tree[keys.kKey].real += realVal;
+                   totalRealisasiAll += realVal;
+               }
+           }
+       }
+    });
+
+    for (let k in tree) { totalPaguAll += tree[k].pagu; }
+
+    // --- 4. BANGUN BARIS TABEL HTML (HIERARKI RAPI DAN PROFESIONAL) ---
+    let rowsHtml = '';
+
+    for (let k in tree) {
+        if (tree[k].pagu === 0 && tree[k].real === 0) continue;
+        
+        let kegSisa = tree[k].pagu - tree[k].real;
+        let kegPct = tree[k].pagu > 0 ? ((tree[k].real / tree[k].pagu) * 100).toFixed(2) : 0;
+        
+        rowsHtml += `
+        <tr class="row-program">
+            <td style="text-align:center;">${k.split(' - ')[0]}</td>
+            <td><b>PROGRAM / KEGIATAN:</b> ${k.split(' - ')[1] || ''}</td>
+            <td class="col-uang">Rp ${tree[k].pagu.toLocaleString('id-ID')}</td>
+            <td class="col-uang" style="color:#0A3A6A;">Rp ${tree[k].real.toLocaleString('id-ID')}</td>
+            <td class="col-uang" style="color:${kegSisa < 0 ? 'red' : 'black'};">Rp ${kegSisa.toLocaleString('id-ID')}</td>
+            <td style="text-align:center;">${kegPct}%</td>
+        </tr>`;
+
+        for (let s in tree[k].subs) {
+            if (tree[k].subs[s].pagu === 0 && tree[k].subs[s].real === 0) continue;
+            
+            let subSisa = tree[k].subs[s].pagu - tree[k].subs[s].real;
+            let subPct = tree[k].subs[s].pagu > 0 ? ((tree[k].subs[s].real / tree[k].subs[s].pagu) * 100).toFixed(2) : 0;
+
+            rowsHtml += `
+            <tr class="row-subkeg">
+                <td style="text-align:center;">${s.split(' - ')[0]}</td>
+                <td style="padding-left: 15px;"><b>SUB KEGIATAN:</b> ${s.split(' - ')[1] || ''}</td>
+                <td class="col-uang">Rp ${tree[k].subs[s].pagu.toLocaleString('id-ID')}</td>
+                <td class="col-uang">Rp ${tree[k].subs[s].real.toLocaleString('id-ID')}</td>
+                <td class="col-uang" style="color:${subSisa < 0 ? 'red' : 'black'};">Rp ${subSisa.toLocaleString('id-ID')}</td>
+                <td style="text-align:center;">${subPct}%</td>
+            </tr>`;
+
+            for (let r in tree[k].subs[s].reks) {
+                if (tree[k].subs[s].reks[r].pagu === 0 && tree[k].subs[s].reks[r].real === 0) continue;
+                
+                let rekSisa = tree[k].subs[s].reks[r].pagu - tree[k].subs[s].reks[r].real;
+                let rekPct = tree[k].subs[s].reks[r].pagu > 0 ? ((tree[k].subs[s].reks[r].real / tree[k].subs[s].reks[r].pagu) * 100).toFixed(2) : 0;
+
+                rowsHtml += `
+                <tr class="row-rek">
+                    <td style="text-align:center; font-style:italic;">${r.split(' - ')[0]}</td>
+                    <td style="padding-left: 30px;"><b>REKENING BELANJA:</b> ${r.split(' - ')[1] || ''}</td>
+                    <td class="col-uang">Rp ${tree[k].subs[s].reks[r].pagu.toLocaleString('id-ID')}</td>
+                    <td class="col-uang">Rp ${tree[k].subs[s].reks[r].real.toLocaleString('id-ID')}</td>
+                    <td class="col-uang" style="color:${rekSisa < 0 ? 'red' : 'black'}; font-style:italic;">Rp ${rekSisa.toLocaleString('id-ID')}</td>
+                    <td style="text-align:center;">${rekPct}%</td>
+                </tr>`;
+            }
+        }
+    }
+
+    let allPct = totalPaguAll > 0 ? ((totalRealisasiAll / totalPaguAll) * 100).toFixed(2) : 0;
+    let allSisa = totalPaguAll - totalRealisasiAll;
+
+    const html = `
+    <html>
+      <head>
+        <style>
+          * { font-family: 'Helvetica Neue', 'Helvetica', 'Arial', sans-serif; font-size: 8.5px; color: #000000; box-sizing: border-box; }
+          body { margin: 0; padding: 0; }
+          .header { text-align: center; margin-bottom: 20px; }
+          .header h2 { margin: 0; font-size: 13px; font-weight: bold; color: #0A3A6A; text-transform: uppercase; letter-spacing: 1px;}
+          .header h3 { margin: 4px 0; font-size: 11px; font-weight: bold; color: #000000; }
+          .header p { font-size: 8.5px; font-weight: bold; margin-top: 8px; color: #000000; padding-bottom: 10px; border-bottom: 2px solid #F4D03F; display: inline-block; padding-left: 20px; padding-right: 20px;}
+          table { width: 100%; border-collapse: collapse; margin-bottom: 20px; table-layout: auto;}
+          th, td { border: 1px solid #CBD5E1; padding: 6px; text-align: left; color: #000000; }
+          th { background-color: #F4D03F; color: #000000; text-align: center; font-size: 8.5px; text-transform: uppercase; font-weight: bold; border-top: 2px solid #0A3A6A; border-bottom: 2px solid #0A3A6A; }
+          
+          .col-uang { text-align: right; white-space: nowrap; }
+
+          .row-program td { background-color: #DDEBF7; font-weight: bold; font-size: 9px; }
+          .row-subkeg td { background-color: #FFFBE6; font-weight: bold; font-size: 8.5px; }
+          .row-rek td { background-color: #FFFFFF; font-size: 8.5px; }
+          .total-row td { font-weight: bold; background-color: #DDEBF7; border-top: 2px solid #0A3A6A; border-bottom: 2px solid #0A3A6A; font-size: 9.5px; }
+        </style>
+      </head>
+      <body>
+        <div class="header">
+          <h2>LAPORAN REALISASI KEUANGAN (LRA)</h2>
+          <h3>UPTD PUSKESMAS TANJUNG PURI</h3>
+          <p>Periode: ${tipeLaporan === 'Hari' ? curDay + '-' + curMonthName + '-' + curYear : tipeLaporan === 'Bulan' ? curMonthName + ' ' + curYear : 'Tahun ' + curYear}</p>
+        </div>
+        <table>
+          <thead>
+            <tr>
+              <th width="12%">Kode Rekening</th>
+              <th width="40%">Uraian Program / Sub Kegiatan / Rekening</th>
+              <th width="14%">Pagu Anggaran</th>
+              <th width="14%">Total Realisasi</th>
+              <th width="14%">Sisa Anggaran</th>
+              <th width="6%">%</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rowsHtml.length > 0 ? rowsHtml : '<tr><td colspan="6" style="text-align:center; padding: 15px; font-style:italic;">Tidak ada realisasi keuangan (Lunas dengan nilai Nego) pada periode ini</td></tr>'}
+            <tr class="total-row">
+              <td colspan="2" style="text-align:right; color:#0A3A6A;">TOTAL KESELURUHAN PERIODE INI</td>
+              <td class="col-uang">Rp ${totalPaguAll.toLocaleString('id-ID')}</td>
+              <td class="col-uang" style="color:#0A3A6A;">Rp ${totalRealisasiAll.toLocaleString('id-ID')}</td>
+              <td class="col-uang" style="color:${allSisa < 0 ? 'red' : 'black'};">Rp ${allSisa.toLocaleString('id-ID')}</td>
+              <td style="text-align:center;">${allPct}%</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div style="width: 100%; margin-top: 30px;">
+          <table style="width:100%; border:none;">
+            <tr>
+              <td style="border:none; width:70%; background-color:transparent;"></td>
+              <td style="border:none; width:30%; text-align:center; font-size: 9px; color:#000000; vertical-align:bottom; background-color:transparent;">
+                Sintang, ${curDay}-${curMonthName}-${curYear}<br>
+                <br><br><br><br>
+                <b>Admin / Bagian Keuangan TJP</b>
+              </td>
+            </tr>
+          </table>
+        </div>
+      </body>
+    </html>`;
+
+    const blob = Utilities.newBlob(html, MimeType.HTML).setName("Laporan_Realisasi.html");
+    const pdf = blob.getAs(MimeType.PDF).setName(`Laporan_Realisasi_LRA_${tipeLaporan}_${curDay}${curMonthName}.pdf`);
+
+    return { success: true, data: Utilities.base64Encode(pdf.getBytes()), filename: pdf.getName() };
+  } catch (e) {
+    return { success: false, message: e.toString() };
+  }
+}
+
+function penyebut(nilai) {
+  let val = Math.abs(nilai);
+  let huruf = ["", "Satu", "Dua", "Tiga", "Empat", "Lima", "Enam", "Tujuh", "Delapan", "Sembilan", "Sepuluh", "Sebelas"];
+  let temp = "";
+  if (val < 12) { temp = " " + huruf[val]; } 
+  else if (val < 20) { temp = penyebut(val - 10) + " Belas"; } 
+  else if (val < 100) { temp = penyebut(Math.floor(val / 10)) + " Puluh" + penyebut(val % 10); } 
+  else if (val < 200) { temp = " Seratus" + penyebut(val - 100); } 
+  else if (val < 1000) { temp = penyebut(Math.floor(val / 100)) + " Ratus" + penyebut(val % 100); } 
+  else if (val < 2000) { temp = " Seribu" + penyebut(val - 1000); } 
+  else if (val < 1000000) { temp = penyebut(Math.floor(val / 1000)) + " Ribu" + penyebut(val % 1000); } 
+  else if (val < 1000000000) { temp = penyebut(Math.floor(val / 1000000)) + " Juta" + penyebut(val % 1000000); } 
+  else if (val < 1000000000000) { temp = penyebut(Math.floor(val / 1000000000)) + " Miliar" + penyebut(val % 1000000000); }
+  return temp;
+}
