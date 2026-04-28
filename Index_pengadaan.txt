@@ -1613,6 +1613,33 @@
         }).getFullDetail(id);
     }
     
+
+    function normalizeIdentity(v) {
+        return (v || '').toString().replace(/\s+/g, '').trim().toUpperCase();
+    }
+
+    function toNumericString(val) {
+        return (val || '').toString().replace(/[^0-9]/g, '');
+    }
+
+    function setKpaPpkByDetail(info) {
+        const targetNip = normalizeIdentity(info.NIP_KPA_PPK);
+        const targetNama = normalizeIdentity(info.Nama_KPA_PPK || info.NAMA_KPA_PPK);
+        let matched = mockupPejabat.find(p => normalizeIdentity(p.NIP) === targetNip);
+
+        if (!matched && targetNama) {
+            matched = mockupPejabat.find(p => normalizeIdentity(p.NAMA_PEJABAT) === targetNama);
+        }
+
+        if (matched) {
+            $('#in_Nama_KPA_PPK').val(matched.NIP).trigger('change');
+        } else {
+            $('#in_Nama_KPA_PPK').val('');
+            $('#in_NIP_KPA_PPK').val(info.NIP_KPA_PPK || '');
+            $('#in_Pangkat_Golongan_KPA_PPK').val(info.Pangkat_Golongan_KPA_PPK || '');
+        }
+    }
+
     function editData(id) { 
         showLoadingData('Membuka Form Edit...');
         google.script.run.withSuccessHandler(function(detail) {
@@ -1664,7 +1691,7 @@
             $('#in_Informasi_Lainnya').val(info.Informasi_Lainnya || info.Informasi_lainnya);
             $('#in_Catatan_Informasi_Lainnya').val(info.Catatan_Informasi_Lainnya || info.Catatan_Informasi_lainnya);
             $('#in_Catatan_Referensi_harga').val(info.Catatan_Referensi_harga);
-            $('#in_Nama_KPA_PPK').val(info.NIP_KPA_PPK).trigger('change.select2');
+            setKpaPpkByDetail(info);
             $('#in_Pangkat_Golongan_KPA_PPK').val(info.Pangkat_Golongan_KPA_PPK);
             
             $('#in_Status_PKP').val(info.STATUS_PKP || 'PKP').trigger('change');
@@ -1690,19 +1717,26 @@
                 barang.forEach(b => {
                     tambahBarisBarang();
                     let lastRow = $('#tbodyBarang tr:last');
-                    lastRow.find('.item-nama').val(b.Nama); 
-                    lastRow.find('.item-merk').val(b.Merk);
-                    lastRow.find('.item-qty').val(b.Qty); 
-                    
+                    const hargaNum = parseInt(toNumericString(b.Harga), 10) || 0;
+                    const qtyNum = parseFloat((b.Qty || '0').toString().replace(',', '.')) || 0;
+
+                    lastRow.find('.item-nama').val(b.Nama || '');
+                    lastRow.find('.item-merk').val(b.Merk || '-');
+                    lastRow.find('.item-qty').val(qtyNum > 0 ? qtyNum : 1);
+
                     if(lastRow.find(`.item-satuan option[value="${b.Satuan}"]`).length === 0 && b.Satuan !== "ADD_NEW") {
                         lastRow.find('.item-satuan').prepend(`<option value="${b.Satuan}">${b.Satuan}</option>`);
                     }
-                    lastRow.find('.item-satuan').val(b.Satuan);
-                    
-                    lastRow.find('.item-harga').val(b.Harga); 
+                    lastRow.find('.item-satuan').val(b.Satuan || '');
+
+                    lastRow.find('.item-harga').val(hargaNum);
                     hitungTotal(lastRow.find('.item-harga')[0], 'setelah');
-                    
-                    lastRow.find('.item-spek').val(b.Spek);
+
+                    lastRow.find('.item-spek').val(b.Spek || '');
+                    lastRow.find('.item-link-gambar-existing').val(b.Link_Gambar || '');
+                    if (b.Link_Gambar) {
+                        lastRow.find('.item-gambar').attr('title', 'Gambar lama tersimpan').addClass('input-upload-success');
+                    }
                 });
             }
             hitungGrandTotal();
@@ -2426,7 +2460,7 @@
       
       '<td><input type="text" class="form-control item-total fw-bold bg-light" value="0" readonly></td>' +
       '<td><textarea class="form-control item-spek" rows="2" placeholder="Ketik spesifikasi/isian..."></textarea></td>' +
-      '<td><input type="file" class="form-control item-gambar" accept="image/*" onchange="markImageSelected(this)"></td>' +
+      '<td><input type="file" class="form-control item-gambar" accept="image/*" onchange="markImageSelected(this)"><input type="hidden" class="item-link-gambar-existing" value=""></td>' +
       '<td class="text-center"><button type="button" class="btn btn-sm btn-danger shadow-sm" onclick="hapusBarisBarang(this)"><i class="fas fa-trash"></i></button></td>' +
     '</tr>';
     $('#tbodyBarang').append(row);
@@ -2600,7 +2634,7 @@
                 Nama: row.find('.item-nama').val(), Merk: row.find('.item-merk').val(),
                 Qty: row.find('.item-qty').val(), Satuan: row.find('.item-satuan').val(),
                 Harga: row.find('.item-harga').val(), Total: row.find('.item-total').val(),
-                Spek: row.find('.item-spek').val(), Ket: "", Link_Gambar: ""
+                Spek: row.find('.item-spek').val(), Ket: "", Link_Gambar: row.find('.item-link-gambar-existing').val() || ""
             };
 
             let fileInput = row.find('.item-gambar')[0];

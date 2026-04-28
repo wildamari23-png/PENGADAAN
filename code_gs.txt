@@ -400,6 +400,22 @@ function formatTanggalIndo(dateValue) {
     return parseInt(match[3]).toString().padStart(2, '0') + "-" + bulan[parseInt(match[2]) - 1] + "-" + match[1];
   }
   
+  // Jika format DD/MM/YYYY atau DD-MM-YYYY
+  const dmy = str.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (dmy) {
+    const d = parseInt(dmy[1], 10);
+    const m = parseInt(dmy[2], 10) - 1;
+    const y = parseInt(dmy[3], 10);
+    if (m >= 0 && m < 12) {
+      return d.toString().padStart(2, '0') + "-" + bulan[m] + "-" + y;
+    }
+  }
+
+  // Jika hanya tahun (contoh: 2026) jangan dipaksa jadi tanggal
+  if (/^\d{4}$/.test(str)) {
+    return str;
+  }
+
   // Jika string format "Wed Mar 11 2026..." atau hasil konversi JS Date ke String
   let parsedDate = new Date(str);
   if (!isNaN(parsedDate.getTime()) && parsedDate.getFullYear() > 2000) {
@@ -413,6 +429,30 @@ function formatTanggalIndo(dateValue) {
   }
 
   return str;
+}
+
+
+
+function formatTempatTanggal(value, defaultPlace) {
+  const place = (defaultPlace || 'Sintang').toString().trim();
+  if (!value) return `${place}, -`;
+
+  let raw = value.toString().trim();
+  if (!raw) return `${place}, -`;
+
+  let tanggalOnly = raw;
+  if (raw.includes(',')) {
+    tanggalOnly = raw.split(',').slice(1).join(',').trim();
+  }
+
+  const formatted = formatTanggalIndo(tanggalOnly);
+  return `${place}, ${formatted}`;
+}
+
+function shouldFormatAsDateField(key) {
+  if (!key) return false;
+  const k = key.toString().toLowerCase();
+  return k.includes('tanggal') || k.includes('tgl_') || k.endsWith('_tgl') || k.includes('waktu_cetak') || k.includes('tempat_tanggal');
 }
 
 // =====================================
@@ -840,11 +880,18 @@ function generateCetak(nomorSurat) {
 
     const waktuCetak = Utilities.formatDate(new Date(), Session.getScriptTimeZone(), "dd MMMM yyyy HH:mm:ss 'WIB'");
     info['WAKTU_CETAK'] = waktuCetak;
+    info['Tempat_Tanggal_Penetapan'] = formatTempatTanggal(info.Tempat_Tanggal_Penetapan, 'Sintang');
 
     for (let key in info) {
-      if(info[key]) {
+      if(info[key] !== undefined && info[key] !== null && info[key] !== '') {
         let val = info[key].toString();
-        val = formatTanggalIndo(val); 
+        if (shouldFormatAsDateField(key)) {
+          if (key.toLowerCase().includes('tempat_tanggal')) {
+            val = formatTempatTanggal(val, 'Sintang');
+          } else {
+            val = formatTanggalIndo(val);
+          }
+        }
         body.replaceText(`{{${key}}}`, val);
         if(footer) footer.replaceText(`{{${key}}}`, val); 
       } else {
